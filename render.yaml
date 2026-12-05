@@ -1,0 +1,30 @@
+# Render Blueprint — HAKEEM API (Node.js + Express + Prisma + PostgreSQL)
+# Render → New → Blueprint → pick this repo. Then fill the three "sync: false" values.
+services:
+  - type: web
+    name: hakeem-api
+    runtime: node
+    rootDir: backend
+    plan: free
+    # --include=dev: Render sets NODE_ENV=production, which would skip the Prisma CLI
+    buildCommand: npm ci --include=dev && npm run build:prod
+    # creates/updates tables, seeds the fictional demo data on the first deploy only, starts the API
+    startCommand: npm run start:prod
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: TZ
+        value: Africa/Cairo
+      - key: JWT_EXPIRES_IN
+        value: 2h
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL # Neon / Render PostgreSQL connection string (postgresql://…?sslmode=require)
+        sync: false
+      - key: CORS_ORIGIN # the Vercel URL, e.g. https://hakeem.vercel.app (comma-separate several)
+        sync: false
+      - key: FRONTEND_URL # same Vercel URL (used in password-reset links)
+        sync: false

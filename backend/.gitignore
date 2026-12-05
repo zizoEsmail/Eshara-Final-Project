@@ -1,0 +1,7 @@
+node_modules/
+.env
+prisma/*.db
+prisma/*.db-journal
+uploads/
+# generated from schema.prisma by npm run pg:schema
+prisma/postgres/

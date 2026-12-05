@@ -1,0 +1,541 @@
+// HAKEEM database schema (Prisma).
+// Local development: SQLite (file). Production: switch provider to "postgresql" and set DATABASE_URL.
+// Text shown to users is stored in both languages (…En / …Ar); enum-like values are strings
+// validated in the API layer (keeps the schema portable between SQLite and PostgreSQL).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Identity ─────────────────────────────
+
+model User {
+  id                 String    @id @default(cuid())
+  email              String    @unique
+  passwordHash       String
+  fullNameEn         String
+  fullNameAr         String
+  phone              String?
+  preferredLanguage  String    @default("ar") // ar | en
+  isActive           Boolean   @default(true)
+  verificationStatus String? // providers only: Pending | Approved | Rejected
+  doctorId           Int?      @unique // set when the user is a doctor
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  roles              UserRole[]
+  organizations      OrganizationMember[]
+  doctor             Doctor?               @relation(fields: [doctorId], references: [id])
+  appointments       Appointment[]
+  reviews            Review[]
+  favorites          Favorite[]
+  notifications      Notification[]
+  reservations       Reservation[]
+  labOrders          LabOrder[]
+  prescriptions      Prescription[]
+  documents          PatientDocument[]
+  verificationRequests VerificationRequest[] @relation("requester")
+  reviewedRequests   VerificationRequest[] @relation("reviewer")
+  auditLogs          AuditLog[]
+  resetTokens        PasswordResetToken[]
+}
+
+model UserRole {
+  userId String
+  role   String // Patient | Doctor | FacilityManager | Pharmacist | LabManager | Admin
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, role])
+}
+
+model PasswordResetToken {
+  id        Int       @id @default(autoincrement())
+  userId    String
+  tokenHash String    @unique // only a SHA-256 hash is stored, never the token
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationRequest {
+  id                 Int       @id @default(autoincrement())
+  userId             String
+  role               String
+  organizationNameEn String
+  organizationNameAr String
+  licenseNumber      String
+  documents          String    @default("[]") // JSON array of stored file names
+  status             String    @default("Pending") // Pending | Approved | Rejected
+  rejectionReason    String?
+  reviewedById       String?
+  reviewedAt         DateTime?
+  createdAt          DateTime  @default(now())
+  user               User      @relation("requester", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy         User?     @relation("reviewer", fields: [reviewedById], references: [id])
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    String?
+  action    String
+  entity    String
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+// ───────────────────────────── Organizations & facilities ─────────────────────────────
+
+model Organization {
+  id         Int                  @id @default(autoincrement())
+  nameEn     String
+  nameAr     String
+  createdAt  DateTime             @default(now())
+  facilities Facility[]
+  members    OrganizationMember[]
+}
+
+model OrganizationMember {
+  userId         String
+  organizationId Int
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([userId, organizationId])
+}
+
+model Specialty {
+  id          Int               @id @default(autoincrement())
+  nameEn      String
+  nameAr      String
+  icon        String            @default("stethoscope")
+  doctors     DoctorSpecialty[]
+  departments Department[]
+}
+
+model Facility {
+  id                 Int       @id @default(autoincrement())
+  organizationId     Int?
+  parentFacilityId   Int?
+  type               String // Hospital | Clinic | OutpatientClinic | Laboratory | Pharmacy
+  nameEn             String
+  nameAr             String
+  addressEn          String
+  addressAr          String
+  cityEn             String
+  cityAr             String
+  phone              String?
+  lat                Float
+  lng                Float
+  is24Hours          Boolean   @default(false)
+  followsParentHours Boolean   @default(false)
+  hasEmergency       Boolean   @default(false)
+  emergencyPhone     String?
+  homeCollection     Boolean   @default(false)
+  descriptionEn      String?
+  descriptionAr      String?
+  rating             Float     @default(0)
+  reviewCount        Int       @default(0)
+  verified           Boolean   @default(true)
+  status             String    @default("Active") // Active | Suspended
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  organization       Organization?     @relation(fields: [organizationId], references: [id])
+  parent             Facility?         @relation("children", fields: [parentFacilityId], references: [id])
+  children           Facility[]        @relation("children")
+  hours              FacilityHour[]
+  departments        Department[]
+  assignments        Assignment[]
+  appointments       Appointment[]
+  inventory          InventoryItem[]
+  reservations       Reservation[]
+  labTests           FacilityLabTest[]
+  labOrders          LabOrder[]
+  reviews            Review[]
+  favorites          Favorite[]
+
+  @@index([type])
+  @@index([lat, lng])
+}
+
+model FacilityHour {
+  id         Int      @id @default(autoincrement())
+  facilityId Int
+  dayOfWeek  Int // 0 = Sunday … 6 = Saturday
+  open       String // "09:00" facility local time
+  close      String // may be past midnight, e.g. open 18:00 close 02:00
+  isClosed   Boolean  @default(false)
+  facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@unique([facilityId, dayOfWeek])
+}
+
+model Department {
+  id          Int          @id @default(autoincrement())
+  facilityId  Int
+  nameEn      String
+  nameAr      String
+  specialtyId Int?
+  facility    Facility     @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  specialty   Specialty?   @relation(fields: [specialtyId], references: [id])
+  assignments Assignment[]
+}
+
+// ───────────────────────────── Doctors & scheduling ─────────────────────────────
+
+model Doctor {
+  id                Int               @id @default(autoincrement())
+  nameEn            String
+  nameAr            String
+  titleEn           String
+  titleAr           String
+  gender            String // male | female
+  bioEn             String?
+  bioAr             String?
+  yearsOfExperience Int               @default(0)
+  status            String            @default("Available") // Available | InConsultation | Busy | OnBreak | Offline
+  statusUpdatedAt   DateTime          @default(now())
+  rating            Float             @default(0)
+  reviewCount       Int               @default(0)
+  verified          Boolean           @default(true)
+  createdAt         DateTime          @default(now())
+
+  user              User?
+  specialties       DoctorSpecialty[]
+  qualifications    Qualification[]
+  assignments       Assignment[]
+  appointments      Appointment[]
+  reviews           Review[]
+  prescriptions     Prescription[]
+  favorites         Favorite[]
+}
+
+model DoctorSpecialty {
+  doctorId    Int
+  specialtyId Int
+  doctor      Doctor    @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  specialty   Specialty @relation(fields: [specialtyId], references: [id], onDelete: Cascade)
+
+  @@id([doctorId, specialtyId])
+}
+
+model Qualification {
+  id            Int    @id @default(autoincrement())
+  doctorId      Int
+  titleEn       String
+  titleAr       String
+  institutionEn String
+  institutionAr String
+  year          Int
+  doctor        Doctor @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+}
+
+/// A doctor working at one facility, with its own fee, slot length and weekly schedule.
+model Assignment {
+  id              Int                @id @default(autoincrement())
+  doctorId        Int
+  facilityId      Int
+  departmentId    Int?
+  consultationFee Int
+  slotMinutes     Int                @default(20)
+  isActive        Boolean            @default(true)
+  doctor          Doctor             @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  facility        Facility           @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  department      Department?        @relation(fields: [departmentId], references: [id])
+  schedules       Schedule[]
+  overrides       ScheduleOverride[]
+  appointments    Appointment[]
+
+  @@unique([doctorId, facilityId])
+}
+
+model Schedule {
+  id           Int        @id @default(autoincrement())
+  assignmentId Int
+  dayOfWeek    Int
+  start        String // "17:00"
+  end          String // "22:00"
+  assignment   Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+}
+
+/// One-off change for a date: day off, blocked window, or extra hours.
+model ScheduleOverride {
+  id            Int        @id @default(autoincrement())
+  assignmentId  Int
+  date          String // "2026-12-05"
+  isUnavailable Boolean    @default(true)
+  start         String?
+  end           String?
+  note          String?
+  assignment    Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+
+  @@unique([assignmentId, date])
+}
+
+model Appointment {
+  id           Int           @id @default(autoincrement())
+  assignmentId Int
+  doctorId     Int
+  facilityId   Int
+  patientId    String
+  start        DateTime
+  end          DateTime
+  status       String        @default("Confirmed") // Pending | Confirmed | CheckedIn | InProgress | Completed | Cancelled | NoShow
+  fee          Int
+  cancelReason String?
+  // "<doctorId>@<start ISO>" while the appointment holds its slot, null when cancelled/no-show.
+  // UNIQUE → the database itself refuses a double booking of the same doctor and time.
+  slotKey      String?       @unique
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  assignment   Assignment    @relation(fields: [assignmentId], references: [id])
+  doctor       Doctor        @relation(fields: [doctorId], references: [id])
+  facility     Facility      @relation(fields: [facilityId], references: [id])
+  patient      User          @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  review       Review?
+  prescription Prescription?
+
+  @@index([doctorId, start])
+  @@index([patientId])
+}
+
+// ───────────────────────────── Reviews, favorites, notifications ─────────────────────────────
+
+model Review {
+  id            Int          @id @default(autoincrement())
+  doctorId      Int?
+  facilityId    Int?
+  patientId     String?
+  appointmentId Int?         @unique // one review per completed visit
+  patientNameEn String
+  patientNameAr String
+  rating        Int // 1..5
+  comment       String       @default("")
+  status        String       @default("Published") // Published | Hidden
+  reported      Boolean      @default(false)
+  createdAt     DateTime     @default(now())
+  doctor        Doctor?      @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  facility      Facility?    @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  patient       User?        @relation(fields: [patientId], references: [id], onDelete: SetNull)
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+}
+
+model Favorite {
+  id         Int       @id @default(autoincrement())
+  userId     String
+  doctorId   Int?
+  facilityId Int?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  doctor     Doctor?   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  facility   Facility? @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, doctorId, facilityId])
+}
+
+model Notification {
+  id        Int      @id @default(autoincrement())
+  userId    String
+  category  String // Appointment | Reservation | LabOrder | Account | System
+  titleEn   String
+  titleAr   String
+  bodyEn    String
+  bodyAr    String
+  link      String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+}
+
+model ContactMessage {
+  id        Int      @id @default(autoincrement())
+  name      String
+  email     String
+  topic     String
+  message   String
+  createdAt DateTime @default(now())
+}
+
+// ───────────────────────────── Medicines & pharmacy ─────────────────────────────
+
+model MedicineCategory {
+  id        Int        @id @default(autoincrement())
+  nameEn    String
+  nameAr    String
+  medicines Medicine[]
+}
+
+model Medicine {
+  id                   Int                   @id @default(autoincrement())
+  categoryId           Int?
+  nameEn               String
+  nameAr               String
+  genericName          String
+  strength             String
+  dosageFormEn         String
+  dosageFormAr         String
+  manufacturer         String
+  requiresPrescription Boolean               @default(false)
+  category             MedicineCategory?     @relation(fields: [categoryId], references: [id])
+  inventory            InventoryItem[]
+  alternatives         MedicineAlternative[] @relation("original")
+  alternativeOf        MedicineAlternative[] @relation("alternative")
+  reservations         Reservation[]
+  prescriptionItems    PrescriptionItem[]
+}
+
+model MedicineAlternative {
+  medicineId    Int
+  alternativeId Int
+  verified      Boolean  @default(false)
+  medicine      Medicine @relation("original", fields: [medicineId], references: [id], onDelete: Cascade)
+  alternative   Medicine @relation("alternative", fields: [alternativeId], references: [id], onDelete: Cascade)
+
+  @@id([medicineId, alternativeId])
+}
+
+model InventoryItem {
+  id               Int           @id @default(autoincrement())
+  facilityId       Int
+  medicineId       Int
+  quantity         Int           @default(0)
+  reservedQuantity Int           @default(0)
+  price            Int
+  updatedAt        DateTime      @updatedAt
+  facility         Facility      @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  medicine         Medicine      @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+  reservations     Reservation[]
+
+  @@unique([facilityId, medicineId])
+}
+
+model Reservation {
+  id          Int           @id @default(autoincrement())
+  inventoryId Int
+  medicineId  Int
+  facilityId  Int
+  patientId   String
+  quantity    Int
+  unitPrice   Int
+  status      String        @default("Pending") // Pending | Ready | Collected | Cancelled | Expired | Rejected
+  expiresAt   DateTime
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  inventory   InventoryItem @relation(fields: [inventoryId], references: [id])
+  medicine    Medicine      @relation(fields: [medicineId], references: [id])
+  facility    Facility      @relation(fields: [facilityId], references: [id])
+  patient     User          @relation(fields: [patientId], references: [id], onDelete: Cascade)
+}
+
+model Prescription {
+  id            Int                @id @default(autoincrement())
+  appointmentId Int?               @unique
+  doctorId      Int
+  patientId     String
+  status        String             @default("Active") // Active | Completed | Cancelled
+  notesEn       String?
+  notesAr       String?
+  issuedAt      DateTime           @default(now())
+  appointment   Appointment?       @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  doctor        Doctor             @relation(fields: [doctorId], references: [id])
+  patient       User               @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  items         PrescriptionItem[]
+}
+
+model PrescriptionItem {
+  id             Int          @id @default(autoincrement())
+  prescriptionId Int
+  medicineId     Int
+  dosage         String
+  frequencyEn    String
+  frequencyAr    String
+  durationDays   Int
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  medicine       Medicine     @relation(fields: [medicineId], references: [id])
+}
+
+// ───────────────────────────── Laboratories ─────────────────────────────
+
+model LabTestCategory {
+  id     Int       @id @default(autoincrement())
+  nameEn String
+  nameAr String
+  tests  LabTest[]
+}
+
+model LabTest {
+  id            Int               @id @default(autoincrement())
+  categoryId    Int?
+  code          String            @unique
+  nameEn        String
+  nameAr        String
+  preparationEn String?
+  preparationAr String?
+  category      LabTestCategory?  @relation(fields: [categoryId], references: [id])
+  facilities    FacilityLabTest[]
+  orderItems    LabOrderItem[]
+}
+
+model FacilityLabTest {
+  facilityId      Int
+  testId          Int
+  price           Int
+  turnaroundHours Int
+  homeCollection  Boolean  @default(false)
+  facility        Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  test            LabTest  @relation(fields: [testId], references: [id], onDelete: Cascade)
+
+  @@id([facilityId, testId])
+}
+
+model LabOrder {
+  id               Int            @id @default(autoincrement())
+  facilityId       Int
+  patientId        String
+  status           String         @default("Requested") // Requested | Scheduled | SampleCollected | Processing | Ready | Cancelled
+  isHomeCollection Boolean        @default(false)
+  address          String?
+  scheduledAt      DateTime?
+  resultFileName   String? // original file name shown to the user
+  resultFileKey    String? // random stored name under uploads/lab-results (private)
+  resultSummaryEn  String?
+  resultSummaryAr  String?
+  resultReleasedAt DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  facility         Facility       @relation(fields: [facilityId], references: [id])
+  patient          User           @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  items            LabOrderItem[]
+}
+
+model LabOrderItem {
+  id      Int      @id @default(autoincrement())
+  orderId Int
+  testId  Int
+  price   Int
+  order   LabOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  test    LabTest  @relation(fields: [testId], references: [id])
+}
+
+// A file the patient uploads themselves (e.g. a photo/PDF of a paper prescription).
+// Stored privately under uploads/patient-docs; only the owner can list, download or delete it.
+model PatientDocument {
+  id        Int      @id @default(autoincrement())
+  patientId String
+  kind      String   @default("Prescription")
+  fileKey   String   // random stored name
+  fileName  String   // original name, display only
+  note      String?
+  createdAt DateTime @default(now())
+  patient   User     @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@index([patientId])
+}

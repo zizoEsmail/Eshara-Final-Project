@@ -1,0 +1,17 @@
+node_modules/
+.env
+.env.local
+dist/
+backend/uploads/
+backend/prisma/*.db
+backend/prisma/*.db-journal
+backend/prisma/postgres/
+# working folders — not part of the project
+_image_pool/
+_preview/
+_backup/
+Claude outputs/
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
